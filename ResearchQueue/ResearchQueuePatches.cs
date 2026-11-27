@@ -216,6 +216,55 @@ namespace PeterHan.ResearchQueue {
 			}
 		}
 
+		/// <summary>
+		/// Gets the live research queue (not a copy), or null if there is no research.
+		/// </summary>
+		internal static IList<TechInstance> GetQueue() {
+			var research = Research.Instance;
+			return (research == null) ? null : QUEUED_TECH.Get(research);
+		}
+
+		/// <summary>
+		/// Replaces the order of the research queue. The new order must hold exactly the
+		/// techs already queued, and be a valid research order (QueueReorder guarantees
+		/// both).
+		/// </summary>
+		/// <param name="order">The techs in their new order.</param>
+		internal static void ApplyQueueOrder(IList<Tech> order) {
+			var research = Research.Instance;
+			var queue = GetQueue();
+			if (research == null || queue == null || order == null || order.Count != queue.
+					Count)
+				return;
+			var byTech = new Dictionary<Tech, TechInstance>(queue.Count);
+			foreach (var inst in queue)
+				byTech[inst.tech] = inst;
+			foreach (var tech in order)
+				if (!byTech.ContainsKey(tech))
+					return;
+			queue.Clear();
+			foreach (var tech in order)
+				queue.Add(byTech[tech]);
+			// The queue is non-empty, so nothing is re-added, and the tier sort is
+			// transpiled out: the first item becomes the active research
+			research.SetActiveResearch(queue[queue.Count - 1].tech);
+		}
+
+		/// <summary>
+		/// Removes a tech, and everything that depends on it, from the queue.
+		/// </summary>
+		internal static void DequeueTech(Tech tech) {
+			var inst = ManagementMenu.Instance;
+			var screen = (inst == null) ? null : RESEARCH_SCREEN.Get(inst);
+			var research = Research.Instance;
+			var queue = GetQueue();
+			if (tech != null && screen != null && research != null && queue != null) {
+				RemoveResearch(screen, queue, tech);
+				int n = queue.Count;
+				research.SetActiveResearch((n > 0) ? queue[n - 1].tech : null);
+			}
+		}
+
 		public override void OnLoad(Harmony harmony) {
 			base.OnLoad(harmony);
 			PUtil.InitLibrary();
@@ -338,7 +387,8 @@ namespace PeterHan.ResearchQueue {
 			/// <summary>
 			/// Applied after OnSpawn runs.
 			/// </summary>
-			internal static void Postfix() {
+			internal static void Postfix(ResearchScreen __instance) {
+				ResearchQueuePanel.Create(__instance);
 				var inst = Research.Instance;
 				if (inst != null) {
 					// Force a refresh
@@ -348,6 +398,39 @@ namespace PeterHan.ResearchQueue {
 						// If there are techs in the queue, do this no-op to update labels
 						inst.SetActiveResearch(queue[n - 1]?.tech);
 				}
+			}
+		}
+
+		/// <summary>
+		/// Applied to ResearchScreen to show and hide the queue panel with the screen. The
+		/// screen hides itself with a canvas group, which does not hide the panel's own
+		/// raycasts.
+		/// </summary>
+		[HarmonyPatch(typeof(ResearchScreen), nameof(ResearchScreen.Show))]
+		public static class ResearchScreen_Show_Patch {
+			internal static void Postfix(bool show) {
+				var panel = ResearchQueuePanel.Instance;
+				if (panel != null) {
+					panel.gameObject.SetActive(show);
+					if (show)
+						panel.Refresh();
+				}
+			}
+		}
+
+		/// <summary>
+		/// Applied to ResearchScreen to stop the mouse wheel zooming the tree while the
+		/// pointer is over the queue panel (the panel scrolls instead).
+		/// </summary>
+		[HarmonyPatch(typeof(ResearchScreen), nameof(ResearchScreen.OnKeyDown))]
+		public static class ResearchScreen_OnKeyDown_Patch {
+			internal static bool Prefix(KButtonEvent e) {
+				var panel = ResearchQueuePanel.Instance;
+				bool cont = true;
+				if (panel != null && !e.Consumed && panel.IsPointerOver() && (e.TryConsume(
+						Action.ZoomIn) || e.TryConsume(Action.ZoomOut)))
+					cont = false;
+				return cont;
 			}
 		}
 

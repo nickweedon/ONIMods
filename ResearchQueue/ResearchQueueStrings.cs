@@ -29,5 +29,20 @@ namespace PeterHan.ResearchQueue {
 		// The help text for appending to queue.
 		public static LocString QueueTooltip = "Hold " + STRINGS.UI.PRE_KEYWORD + "{0}" +
 			STRINGS.UI.PST_KEYWORD + " and click to add to research queue";
+
+		// Queue panel
+		public static LocString PanelTitle = "Research Queue";
+
+		public static LocString EmptyQueue = "Nothing queued. Click a tech to research it, or hold " +
+			STRINGS.UI.PRE_KEYWORD + "Shift" + STRINGS.UI.PST_KEYWORD + " and click to queue it.";
+
+		public static LocString RowTooltip = "Drag to reorder. Prerequisites move with a tech " +
+			"dragged up, and dependents move with a tech dragged down.\n\nClick to show it in " +
+			"the tree.";
+
+		public static LocString RemoveTooltip = "Remove from the queue, with everything that " +
+			"depends on it";
+
+		public static LocString ProgressFormat = "{0} ({1})";
 	}
 }
