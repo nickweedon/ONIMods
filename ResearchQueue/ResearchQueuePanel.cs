@@ -69,7 +69,9 @@ namespace PeterHan.ResearchQueue {
 			var root = new PPanel("ResearchQueuePanel") {
 				Direction = PanelDirection.Vertical, Alignment = TextAnchor.UpperCenter,
 				Spacing = 4, Margin = new RectOffset(6, 6, 6, 6), FlexSize = Vector2.one,
-				BackColor = PUITuning.Colors.DialogDarkBackground, DynamicSize = false
+				// Must stay dynamic: a locked layout is sized once at build time (with an
+				// empty list) and never re-laid out when the anchors resize it
+				BackColor = PUITuning.Colors.DialogDarkBackground, DynamicSize = true
 			}.AddChild(new PLabel("Title") {
 				Text = ResearchQueueStrings.PanelTitle, TextStyle = PUITuning.Fonts.
 				UILightStyle, TextAlignment = TextAnchor.MiddleCenter, FlexSize = Vector2.
@@ -219,11 +221,16 @@ namespace PeterHan.ResearchQueue {
 		/// </summary>
 		internal void Refresh() {
 			dirty = false;
+			// Destroy is deferred to the end of the frame: deactivate first so the layout
+			// drops the old rows immediately
 			foreach (var row in rows)
-				if (row != null)
+				if (row != null) {
+					row.gameObject.SetActive(false);
 					Destroy(row.gameObject);
+				}
 			rows.Clear();
 			if (emptyLabel != null) {
+				emptyLabel.SetActive(false);
 				Destroy(emptyLabel);
 				emptyLabel = null;
 			}
@@ -237,8 +244,11 @@ namespace PeterHan.ResearchQueue {
 					UILightStyle, TextAlignment = TextAnchor.MiddleLeft, Margin = new
 					RectOffset(4, 4, 4, 4), FlexSize = Vector2.right
 				}.AddTo(rowsParent);
+			if (emptyLabel != null)
+				PUIElements.SetAnchors(emptyLabel, PUIAnchoring.Stretch, PUIAnchoring.Stretch);
 			indicator.SetAsLastSibling();
 			ResetRowColors();
+			LayoutRebuilder.MarkLayoutForRebuild(rowsParent.rectTransform());
 		}
 
 		private QueueRow CreateRow(TechInstance inst, int index) {
@@ -262,6 +272,7 @@ namespace PeterHan.ResearchQueue {
 				OnClick = _ => ResearchQueuePatches.DequeueTech(tech)
 			}.SetKleiPinkStyle()).AddTo(rowsParent);
 			rowObj.SetMinUISize(new Vector2(0.0f, ROW_HEIGHT));
+			PUIElements.SetAnchors(rowObj, PUIAnchoring.Stretch, PUIAnchoring.Stretch);
 			var row = rowObj.AddComponent<QueueRow>();
 			row.Init(this, inst, index, nameText, numberText);
 			return row;
