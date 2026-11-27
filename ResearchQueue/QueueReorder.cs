@@ -25,6 +25,10 @@ namespace PeterHan.ResearchQueue {
 	/// carries its chain with it: moving up stacks its queued prerequisites directly above
 	/// the insertion point, and moving down pushes its queued dependents directly below it.
 	///
+	/// The queue must be closed under unfinished prerequisites (every prerequisite of a
+	/// queued item is either queued before it or already researched), as the game keeps
+	/// it; chains are only traced through queued items.
+	///
 	/// Pure logic with no game types, so it can be unit tested without the game.
 	/// </summary>
 	public static class QueueReorder {

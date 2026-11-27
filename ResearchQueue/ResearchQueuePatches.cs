@@ -239,9 +239,18 @@ namespace PeterHan.ResearchQueue {
 			var byTech = new Dictionary<Tech, TechInstance>(queue.Count);
 			foreach (var inst in queue)
 				byTech[inst.tech] = inst;
-			foreach (var tech in order)
-				if (!byTech.ContainsKey(tech))
+			// Refuse anything that would drop, duplicate or misorder a tech
+			var seen = new HashSet<Tech>();
+			foreach (var tech in order) {
+				if (tech == null || !byTech.ContainsKey(tech) || !seen.Add(tech))
 					return;
+				foreach (var pre in tech.requiredTech)
+					if (byTech.ContainsKey(pre) && !seen.Contains(pre)) {
+						PUtil.LogWarning("Refusing queue order with " + tech.Id +
+							" before its prerequisite " + pre.Id);
+						return;
+					}
+			}
 			queue.Clear();
 			foreach (var tech in order)
 				queue.Add(byTech[tech]);
@@ -327,8 +336,15 @@ namespace PeterHan.ResearchQueue {
 			/// </summary>
 			internal static IEnumerable<CodeInstruction> Transpiler(
 					IEnumerable<CodeInstruction> method) {
-				return PPatchTools.RemoveMethodCall(method, typeof(List<TechInstance>).
-					GetMethodSafe("Sort", false, typeof(Comparison<TechInstance>)));
+				var sort = typeof(List<TechInstance>).GetMethodSafe("Sort", false,
+					typeof(Comparison<TechInstance>));
+				var code = new List<CodeInstruction>(method);
+				// The queue order (and dragging it) depends on this sort being gone
+				if (sort == null || !code.Exists(ins => ins.operand is System.Reflection.
+						MethodInfo m && m == sort))
+					PUtil.LogWarning("SetActiveResearch has no tier sort to remove; the " +
+						"queue may be re-sorted by tier");
+				return PPatchTools.RemoveMethodCall(code, sort);
 			}
 		}
 
@@ -422,9 +438,13 @@ namespace PeterHan.ResearchQueue {
 		[HarmonyPatch(typeof(ResearchScreenSideBar), "SetTextFilter")]
 		public static class ResearchScreenSideBar_SetTextFilter_Patch {
 			internal static void Postfix(string newValue) {
-				var panel = ResearchQueuePanel.Instance;
-				if (panel != null && !string.IsNullOrEmpty(newValue))
-					panel.SelectTab(false);
+				try {
+					var panel = ResearchQueuePanel.Instance;
+					if (panel != null && !string.IsNullOrEmpty(newValue))
+						panel.SelectTab(false);
+				} catch (Exception e) {
+					PUtil.LogException(e);
+				}
 			}
 		}
 
@@ -436,23 +456,12 @@ namespace PeterHan.ResearchQueue {
 		[HarmonyPatch(typeof(ResearchScreen), nameof(ResearchScreen.Show))]
 		public static class ResearchScreen_Show_Patch {
 			internal static void Postfix(bool show) {
-				ResearchQueuePanel.Instance?.OnScreenShown(show);
-			}
-		}
-
-		/// <summary>
-		/// Applied to ResearchScreen to stop the mouse wheel zooming the tree while the
-		/// pointer is over the queue panel (the panel scrolls instead).
-		/// </summary>
-		[HarmonyPatch(typeof(ResearchScreen), nameof(ResearchScreen.OnKeyDown))]
-		public static class ResearchScreen_OnKeyDown_Patch {
-			internal static bool Prefix(KButtonEvent e) {
-				var panel = ResearchQueuePanel.Instance;
-				bool cont = true;
-				if (panel != null && !e.Consumed && panel.IsPointerOver() && (e.TryConsume(
-						Action.ZoomIn) || e.TryConsume(Action.ZoomOut)))
-					cont = false;
-				return cont;
+				try {
+					ResearchQueuePanel.Instance?.OnScreenShown(show);
+				} catch (Exception e) {
+					// The Research screen must still open and close
+					PUtil.LogException(e);
+				}
 			}
 		}
 

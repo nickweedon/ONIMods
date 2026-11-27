@@ -38,6 +38,12 @@ namespace PeterHan.ResearchQueue {
 
 		private const int ICONS_PER_LINE = 9;
 
+		/// <summary>
+		/// Dragging within this distance of the list's top or bottom edge scrolls it, at
+		/// this speed (UI units per second).
+		/// </summary>
+		private const float SCROLL_EDGE = 32.0f, SCROLL_SPEED = 500.0f;
+
 		private static readonly Color ROW_COLOR = new Color(0.24f, 0.26f, 0.34f, 1.0f);
 
 		private static readonly Color ROW_ACTIVE_COLOR = new Color(0.30f, 0.38f, 0.52f, 1.0f);
@@ -304,12 +310,18 @@ namespace PeterHan.ResearchQueue {
 		/// </summary>
 		private bool dirty;
 
+		/// <summary>
+		/// The list's scroll view, and the pointer data of the drag in progress.
+		/// </summary>
+		private ScrollRect scroll;
+
+		private PointerEventData lastDrag;
+
 		private int activeChangedHandle = -1, completeHandle = -1, pointsHandle = -1;
 
 		internal bool Dragging => dragFrom >= 0;
 
 		private void Initialize() {
-			Instance = this;
 			var research = Research.Instance;
 			if (research != null) {
 				activeChangedHandle = research.gameObject.Subscribe((int)GameHashes.
@@ -336,7 +348,10 @@ namespace PeterHan.ResearchQueue {
 			indObj.SetActive(false);
 			emptyState = CreateEmptyState();
 			popup = new ProgressPopup(screen != null ? screen.transform : transform.parent);
+			scroll = rowsParent.GetComponentInParent<ScrollRect>(true);
 			Refresh();
+			// Only once fully built, so the patches never see a half-made panel
+			Instance = this;
 		}
 
 		private void OnDestroy() {
@@ -398,37 +413,35 @@ namespace PeterHan.ResearchQueue {
 			}
 		}
 
-		/// <summary>
-		/// Whether the mouse is over the queue list.
-		/// </summary>
-		internal bool IsPointerOver() {
-			return isActiveAndEnabled && RectTransformUtility.RectangleContainsScreenPoint(
-				transform as RectTransform, KInputManager.GetMousePos(), GetEventCamera());
-		}
-
-		private Camera GetEventCamera() {
-			var canvas = GetComponentInParent<Canvas>();
-			if (canvas != null)
-				canvas = canvas.rootCanvas;
-			return (canvas == null || canvas.renderMode == RenderMode.ScreenSpaceOverlay) ?
-				null : canvas.worldCamera;
-		}
+		// The event handlers run inside the game's own triggers (e.g. SetActiveResearch),
+		// which have no exception handling: never let the list break research selection
 
 		private void OnQueueChanged(object _) {
-			if (Dragging)
-				dirty = true;
-			else
-				Refresh();
+			try {
+				if (Dragging)
+					dirty = true;
+				else
+					Refresh();
+			} catch (System.Exception e) {
+				PUtil.LogException(e);
+			}
 		}
 
 		private void OnPointsChanged(object _) {
-			popup?.UpdateProgress();
+			try {
+				popup?.UpdateProgress();
+			} catch (System.Exception e) {
+				PUtil.LogException(e);
+			}
 		}
 
 		/// <summary>
 		/// Rebuilds the rows from the current research queue.
 		/// </summary>
 		internal void Refresh() {
+			// Rebuilding the rows ends any drag in progress
+			if (Dragging)
+				CancelDrag();
 			dirty = false;
 			var queue = ResearchQueuePatches.GetQueue();
 			int n = queue?.Count ?? 0;
@@ -465,6 +478,37 @@ namespace PeterHan.ResearchQueue {
 			// Rows were skipped while the list was hidden
 			if (rowsParent != null)
 				Refresh();
+		}
+
+		private void OnDisable() {
+			// A hidden list gets no end-drag event (screen closed or tab switched mid-drag)
+			if (Dragging)
+				CancelDrag();
+		}
+
+		/// <summary>
+		/// While dragging, scrolls the list when the pointer is near its top or bottom edge,
+		/// and keeps the drop slot current when the list scrolls under a still pointer.
+		/// </summary>
+		private void Update() {
+			if (!Dragging || lastDrag == null)
+				return;
+			if (scroll != null && scroll.content != null) {
+				var view = scroll.viewport != null ? scroll.viewport : scroll.transform as
+					RectTransform;
+				if (RectTransformUtility.ScreenPointToLocalPointInRectangle(view, lastDrag.
+						position, lastDrag.pressEventCamera, out Vector2 p)) {
+					var r = view.rect;
+					float dir = (p.y > r.yMax - SCROLL_EDGE) ? 1.0f : ((p.y < r.yMin +
+						SCROLL_EDGE) ? -1.0f : 0.0f);
+					float overflow = scroll.content.rect.height - r.height;
+					if (dir != 0.0f && overflow > 0.0f)
+						scroll.verticalNormalizedPosition = Mathf.Clamp01(scroll.
+							verticalNormalizedPosition + dir * SCROLL_SPEED * Time.
+							unscaledDeltaTime / overflow);
+				}
+			}
+			Drag(lastDrag);
 		}
 
 		private static readonly Color EMPTY_TITLE_COLOR = new Color(0.63f, 0.66f, 0.72f);
@@ -638,6 +682,7 @@ namespace PeterHan.ResearchQueue {
 				rows[dragFrom].SetDragSource(false);
 			dragFrom = -1;
 			dragSlot = -1;
+			lastDrag = null;
 			if (ghost != null) {
 				Destroy(ghost.gameObject);
 				ghost = null;
@@ -647,6 +692,8 @@ namespace PeterHan.ResearchQueue {
 		}
 
 		private void StartDrag(QueueRow row, PointerEventData data) {
+			if (ghost != null)
+				Destroy(ghost.gameObject);
 			dragFrom = row.Index;
 			dragSlot = row.Index;
 			// Ghost: a copy of the row that ignores layout and raycasts
@@ -673,6 +720,7 @@ namespace PeterHan.ResearchQueue {
 		internal void Drag(PointerEventData data) {
 			if (!Dragging)
 				return;
+			lastDrag = data;
 			var rt = transform as RectTransform;
 			var cam = data.pressEventCamera;
 			if (ghost != null && RectTransformUtility.ScreenPointToLocalPointInRectangle(rt,
@@ -728,6 +776,7 @@ namespace PeterHan.ResearchQueue {
 				rows[from].SetDragSource(false);
 			dragFrom = -1;
 			dragSlot = -1;
+			lastDrag = null;
 			if (ghost != null) {
 				Destroy(ghost.gameObject);
 				ghost = null;
@@ -837,7 +886,7 @@ namespace PeterHan.ResearchQueue {
 						BackColor = BAR_BACK, Margin = new RectOffset(0, 0, 0, 0)
 					}.AddOnRealize(obj => bar.Realize(obj, type.color))).AddChild(new PLabel(
 							"Points") {
-						Text = "0000/0000", TextStyle = PUITuning.Fonts.UILightStyle,
+						Text = "00000/00000", TextStyle = PUITuning.Fonts.UILightStyle,
 						TextAlignment = TextAnchor.MiddleLeft
 					}.AddOnRealize(obj => bar.label = obj.GetComponentInChildren<LocText>())));
 				}
@@ -867,6 +916,16 @@ namespace PeterHan.ResearchQueue {
 			list.GetWorldCorners(listCorners);
 			rt.position = new Vector3(listCorners[2].x, rowCorners[1].y, rowCorners[1].z);
 			rt.anchoredPosition += new Vector2(GAP, 0.0f);
+			// Keep it on screen: rows near the bottom of a long list would push it off
+			if (parent is RectTransform parentRT) {
+				var popCorners = new Vector3[4];
+				var screenCorners = new Vector3[4];
+				rt.GetWorldCorners(popCorners);
+				parentRT.GetWorldCorners(screenCorners);
+				float below = screenCorners[0].y - popCorners[0].y;
+				if (below > 0.0f)
+					rt.position += new Vector3(0.0f, below, 0.0f);
+			}
 			shown = inst;
 			UpdateProgress();
 		}
