@@ -270,9 +270,9 @@ namespace PeterHan.ResearchQueue {
 		private readonly List<QueueRow> rows = new List<QueueRow>();
 
 		/// <summary>
-		/// Shown when the queue is empty.
+		/// Shown, centred over the list, when the queue is empty.
 		/// </summary>
-		private GameObject emptyLabel;
+		private GameObject emptyState;
 
 		/// <summary>
 		/// Drawn between rows at the drop position while dragging.
@@ -334,6 +334,7 @@ namespace PeterHan.ResearchQueue {
 			indicator.pivot = new Vector2(0.5f, 0.5f);
 			indicator.sizeDelta = new Vector2(0.0f, 3.0f);
 			indObj.SetActive(false);
+			emptyState = CreateEmptyState();
 			popup = new ProgressPopup(screen != null ? screen.transform : transform.parent);
 			Refresh();
 		}
@@ -451,21 +452,10 @@ namespace PeterHan.ResearchQueue {
 					Destroy(row.gameObject);
 				}
 			rows.Clear();
-			if (emptyLabel != null) {
-				emptyLabel.SetActive(false);
-				Destroy(emptyLabel);
-				emptyLabel = null;
-			}
 			for (int i = 0; i < n; i++)
 				rows.Add(CreateRow(queue[i], i));
-			if (n == 0)
-				emptyLabel = new PLabel("Empty") {
-					Text = ResearchQueueStrings.EmptyQueue, TextStyle = PUITuning.Fonts.
-					UILightStyle, TextAlignment = TextAnchor.MiddleLeft, Margin = new
-					RectOffset(4, 4, 4, 4), FlexSize = Vector2.right
-				}.AddTo(rowsParent);
-			if (emptyLabel != null)
-				PUIElements.SetAnchors(emptyLabel, PUIAnchoring.Stretch, PUIAnchoring.Stretch);
+			if (emptyState != null)
+				emptyState.SetActive(n == 0);
 			indicator.SetAsLastSibling();
 			ResetRowColors();
 			LayoutRebuilder.MarkLayoutForRebuild(rowsParent.rectTransform());
@@ -475,6 +465,83 @@ namespace PeterHan.ResearchQueue {
 			// Rows were skipped while the list was hidden
 			if (rowsParent != null)
 				Refresh();
+		}
+
+		private static readonly Color EMPTY_TITLE_COLOR = new Color(0.63f, 0.66f, 0.72f);
+
+		private static readonly Color EMPTY_HINT_COLOR = new Color(0.54f, 0.57f, 0.64f);
+
+		private static readonly Color KEY_TEXT_COLOR = new Color(0.88f, 0.63f, 0.19f);
+
+		private static readonly Color KEY_BORDER_COLOR = new Color(0.49f, 0.52f, 0.59f);
+
+		private static readonly Color KEY_FACE_COLOR = new Color(0.21f, 0.24f, 0.28f);
+
+		/// <summary>
+		/// Builds the empty-queue message: a faded research icon, a title and the controls
+		/// shown as key caps, centred over the list (a little above the middle).
+		/// </summary>
+		private GameObject CreateEmptyState() {
+			var hintStyle = PUITuning.Fonts.UILightStyle.DeriveStyle(size: 14, newColor:
+				EMPTY_HINT_COLOR);
+			var panel = new PPanel("EmptyQueue") {
+				Direction = PanelDirection.Vertical, Alignment = TextAnchor.MiddleCenter,
+				Spacing = 10, FlexSize = Vector2.one, DynamicSize = true
+			};
+			var types = Research.Instance?.researchTypes?.Types;
+			var icon = (types != null && types.Count > 0) ? types[0].sprite : null;
+			if (icon != null)
+				panel.AddChild(new PLabel("Icon") {
+					Sprite = icon, SpriteSize = new Vector2(46.0f, 46.0f),
+					MaintainSpriteAspect = true, SpriteTint = new Color(1.0f, 1.0f, 1.0f,
+					0.35f)
+				});
+			panel.AddChild(new PLabel("Title") {
+				Text = ResearchQueueStrings.EmptyTitle, TextAlignment = TextAnchor.MiddleCenter,
+				TextStyle = PUITuning.Fonts.UILightStyle.DeriveStyle(size: 22, newColor:
+				EMPTY_TITLE_COLOR), Margin = new RectOffset(0, 0, 0, 4)
+			});
+			panel.AddChild(new PPanel("ClickHint") {
+				Direction = PanelDirection.Horizontal, Alignment = TextAnchor.MiddleCenter,
+				Spacing = 5
+			}.AddChild(KeyCap(ResearchQueueStrings.KeyClick)).AddChild(new PLabel("Text") {
+				Text = ResearchQueueStrings.EmptyClickHint, TextStyle = hintStyle
+			}));
+			panel.AddChild(new PPanel("ShiftHint") {
+				Direction = PanelDirection.Horizontal, Alignment = TextAnchor.MiddleCenter,
+				Spacing = 5
+			}.AddChild(KeyCap(ResearchQueueStrings.KeyShift)).AddChild(new PLabel("Plus") {
+				Text = "+", TextStyle = hintStyle
+			}).AddChild(KeyCap(ResearchQueueStrings.KeyClick)).AddChild(new PLabel("Text") {
+				Text = ResearchQueueStrings.EmptyShiftHint, TextStyle = hintStyle
+			}));
+			var obj = panel.AddTo(gameObject);
+			// Over the list, outside its layout; the bottom inset lifts it above centre
+			obj.AddOrGet<LayoutElement>().ignoreLayout = true;
+			var rt = obj.rectTransform();
+			rt.anchorMin = Vector2.zero;
+			rt.anchorMax = Vector2.one;
+			rt.pivot = new Vector2(0.5f, 0.5f);
+			rt.offsetMin = new Vector2(8.0f, 80.0f);
+			rt.offsetMax = new Vector2(-16.0f, 0.0f);
+			foreach (var g in obj.GetComponentsInChildren<Graphic>(true))
+				g.raycastTarget = false;
+			obj.transform.SetAsLastSibling();
+			obj.SetActive(false);
+			return obj;
+		}
+
+		/// <summary>
+		/// A key cap: amber text on a dark face with a lighter edge, thicker at the bottom.
+		/// </summary>
+		private static PPanel KeyCap(string key) {
+			return new PPanel("Key_" + key) {
+				BackColor = KEY_BORDER_COLOR, Margin = new RectOffset(1, 1, 1, 2)
+			}.AddChild(new PLabel("Face") {
+				Text = key, BackColor = KEY_FACE_COLOR, Margin = new RectOffset(5, 5, 1, 1),
+				TextStyle = PUITuning.Fonts.UILightStyle.DeriveStyle(size: 13, newColor:
+				KEY_TEXT_COLOR)
+			});
 		}
 
 		private QueueRow CreateRow(TechInstance inst, int index) {

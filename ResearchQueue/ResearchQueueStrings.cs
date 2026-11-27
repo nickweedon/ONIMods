@@ -41,8 +41,16 @@ namespace PeterHan.ResearchQueue {
 
 		public static LocString QueueTabTooltip = "Show the research queue in order";
 
-		public static LocString EmptyQueue = "Nothing queued. Click a tech to research it, or hold " +
-			STRINGS.UI.PRE_KEYWORD + "Shift" + STRINGS.UI.PST_KEYWORD + " and click to queue it.";
+		// Empty queue
+		public static LocString EmptyTitle = "Queue is empty";
+
+		public static LocString KeyClick = "Click";
+
+		public static LocString KeyShift = "Shift";
+
+		public static LocString EmptyClickHint = "a tech to research it now";
+
+		public static LocString EmptyShiftHint = "to add it to the queue";
 
 		public static LocString RowHint = "Drag to reorder. Click to show it in the tree.";
 
