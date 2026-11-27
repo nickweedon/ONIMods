@@ -289,6 +289,29 @@ namespace PeterHan.ResearchQueue {
 		}
 
 		internal void BeginDrag(QueueRow row, PointerEventData data) {
+			try {
+				StartDrag(row, data);
+			} catch (System.Exception e) {
+				// Never leave the panel stuck mid-drag
+				PeterHan.PLib.Core.PUtil.LogException(e);
+				CancelDrag();
+			}
+		}
+
+		private void CancelDrag() {
+			if (dragFrom >= 0 && dragFrom < rows.Count)
+				rows[dragFrom].SetDragSource(false);
+			dragFrom = -1;
+			dragSlot = -1;
+			if (ghost != null) {
+				Destroy(ghost.gameObject);
+				ghost = null;
+			}
+			indicator.gameObject.SetActive(false);
+			ResetRowColors();
+		}
+
+		private void StartDrag(QueueRow row, PointerEventData data) {
 			dragFrom = row.Index;
 			dragSlot = row.Index;
 			// Ghost: a copy of the row that ignores layout and raycasts
@@ -299,7 +322,8 @@ namespace PeterHan.ResearchQueue {
 			var le = ghostObj.GetComponent<LayoutElement>() ?? ghostObj.AddComponent<
 				LayoutElement>();
 			le.ignoreLayout = true;
-			var cg = ghostObj.AddComponent<CanvasGroup>();
+			// The row already carries a CanvasGroup (QueueRow.Init), so the copy does too
+			var cg = ghostObj.AddOrGet<CanvasGroup>();
 			cg.alpha = 0.75f;
 			cg.blocksRaycasts = false;
 			ghost = ghostObj.rectTransform();
