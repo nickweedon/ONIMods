@@ -16,31 +16,27 @@
  * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
  */
 
+using HarmonyLib;
+using PeterHan.PLib.Core;
 using PeterHan.PLib.UI;
 using System.Collections.Generic;
+using System.Text;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace PeterHan.ResearchQueue {
 	/// <summary>
-	/// A panel on the right edge of the Research screen listing the research queue in
-	/// order. Rows can be dragged to reorder the queue; a move carries its chain (see
-	/// QueueReorder).
+	/// The research queue, shown as a tab in the Research screen's left sidebar beside the
+	/// category tree. Rows can be dragged to reorder the queue; a move carries its chain
+	/// (see QueueReorder). Hovering a row shows its progress per research type.
 	/// </summary>
 	internal sealed class ResearchQueuePanel : MonoBehaviour {
-		/// <summary>
-		/// The panel width in UI units.
-		/// </summary>
-		private const float WIDTH = 300.0f;
+		private const float ROW_MIN_HEIGHT = 28.0f;
 
-		/// <summary>
-		/// The gap kept free at the top and bottom of the screen (title bar, close button
-		/// and point display live there).
-		/// </summary>
-		private const float TOP_GAP = 70.0f, BOTTOM_GAP = 70.0f, RIGHT_GAP = 12.0f;
+		private const float ICON_SIZE = 24.0f;
 
-		private const float ROW_HEIGHT = 28.0f;
+		private const int ICONS_PER_LINE = 9;
 
 		private static readonly Color ROW_COLOR = new Color(0.24f, 0.26f, 0.34f, 1.0f);
 
@@ -56,9 +52,101 @@ namespace PeterHan.ResearchQueue {
 		internal static ResearchQueuePanel Instance { get; private set; }
 
 		/// <summary>
-		/// Creates the panel as a child of the Research screen.
+		/// The selected tab, kept across screen instances (true = the queue).
 		/// </summary>
-		internal static void Create(ResearchScreen screen) {
+		private static bool queueTabSelected;
+
+		/// <summary>
+		/// Creates the tab strip and the queue list in the Research screen's sidebar. The
+		/// category tree's scroll view is moved into a new host that takes its place, below
+		/// the tab strip; the queue list shares the same area.
+		/// </summary>
+		internal static void Create(ResearchScreenSideBar sideBar) {
+			var tr = Traverse.Create(sideBar);
+			var screen = tr.Field("researchScreen").GetValue<ResearchScreen>();
+			var filters = tr.Field("searchFiltersContainer").GetValue<GameObject>();
+			var projects = tr.Field("projectsContainer").GetValue<GameObject>();
+			if (projects == null) {
+				PUtil.LogWarning("Research sidebar has no projects container; queue tab disabled");
+				return;
+			}
+#if DEBUG
+			LogHierarchy("searchFiltersContainer", filters, sideBar.transform);
+			LogHierarchy("projectsContainer", projects, sideBar.transform);
+#endif
+			var scroll = projects.GetComponentInParent<ScrollRect>(true);
+			var treeRoot = (scroll != null) ? scroll.gameObject : projects;
+			var treeRT = treeRoot.rectTransform();
+			var parent = treeRT.parent;
+			// Snapshot the tree's layout so the host can stand in for it
+			float minW = LayoutUtility.GetMinWidth(treeRT), minH = LayoutUtility.GetMinHeight(
+				treeRT), prefW = LayoutUtility.GetPreferredWidth(treeRT), prefH =
+				LayoutUtility.GetPreferredHeight(treeRT), flexW = LayoutUtility.
+				GetFlexibleWidth(treeRT), flexH = LayoutUtility.GetFlexibleHeight(treeRT);
+			bool ignore = treeRoot.TryGetComponent(out LayoutElement treeLE) && treeLE.
+				ignoreLayout;
+			var host = new GameObject("ResearchQueueTabHost", typeof(RectTransform));
+			host.layer = treeRoot.layer;
+			var hostRT = host.rectTransform();
+			hostRT.SetParent(parent, false);
+			hostRT.SetSiblingIndex(treeRT.GetSiblingIndex());
+			hostRT.anchorMin = treeRT.anchorMin;
+			hostRT.anchorMax = treeRT.anchorMax;
+			hostRT.pivot = treeRT.pivot;
+			hostRT.anchoredPosition = treeRT.anchoredPosition;
+			hostRT.sizeDelta = treeRT.sizeDelta;
+			hostRT.localScale = treeRT.localScale;
+			var hostLE = host.AddComponent<LayoutElement>();
+			hostLE.minWidth = minW;
+			hostLE.minHeight = minH;
+			hostLE.preferredWidth = prefW;
+			hostLE.preferredHeight = prefH;
+			hostLE.flexibleWidth = flexW;
+			hostLE.flexibleHeight = flexH;
+			hostLE.ignoreLayout = ignore;
+			var vlg = host.AddComponent<VerticalLayoutGroup>();
+			vlg.childControlWidth = true;
+			vlg.childControlHeight = true;
+			vlg.childForceExpandWidth = true;
+			vlg.childForceExpandHeight = false;
+			vlg.spacing = 4.0f;
+			vlg.padding = new RectOffset(0, 0, 4, 0);
+			// Tab strip
+			GameObject treeTab = null, queueTab = null;
+			ResearchQueuePanel panel = null;
+			var tabs = new PPanel("ResearchQueueTabs") {
+				Direction = PanelDirection.Horizontal, Alignment = TextAnchor.MiddleCenter,
+				Spacing = 4, FlexSize = Vector2.right, Margin = new RectOffset(4, 4, 0, 0)
+			}.AddChild(new PButton("TreeTab") {
+				Text = ResearchQueueStrings.TreeTab, FlexSize = Vector2.right,
+				ToolTip = ResearchQueueStrings.TreeTabTooltip,
+				OnClick = _ => panel?.SelectTab(false)
+			}.AddOnRealize(obj => treeTab = obj)).AddChild(new PButton("QueueTab") {
+				Text = ResearchQueueStrings.QueueTab, FlexSize = Vector2.right,
+				ToolTip = ResearchQueueStrings.QueueTabTooltip,
+				OnClick = _ => panel?.SelectTab(true)
+			}.AddOnRealize(obj => queueTab = obj)).Build();
+			tabs.transform.SetParent(hostRT, false);
+			var tabsLE = tabs.AddOrGet<LayoutElement>();
+			tabsLE.flexibleHeight = 0.0f;
+			tabsLE.minHeight = ROW_MIN_HEIGHT;
+			// Content area shared by the tree and the queue
+			var content = new GameObject("ResearchQueueTabContent", typeof(RectTransform),
+				typeof(LayoutElement));
+			content.layer = treeRoot.layer;
+			var contentLE = content.GetComponent<LayoutElement>();
+			contentLE.flexibleWidth = 1.0f;
+			contentLE.flexibleHeight = 1.0f;
+			var contentRT = content.rectTransform();
+			contentRT.SetParent(hostRT, false);
+			treeRT.SetParent(contentRT, false);
+			Stretch(treeRT);
+			// A scroll bar that sits beside the tree rather than inside it must hide with it
+			GameObject treeBar = null;
+			if (scroll != null && scroll.verticalScrollbar != null && !scroll.
+					verticalScrollbar.transform.IsChildOf(treeRT))
+				treeBar = scroll.verticalScrollbar.gameObject;
+			// Queue list
 			GameObject rowsObj = null;
 			var rowsPanel = new PPanel("Rows") {
 				Direction = PanelDirection.Vertical, Alignment = TextAnchor.UpperLeft,
@@ -68,40 +156,108 @@ namespace PeterHan.ResearchQueue {
 			}.AddOnRealize(obj => rowsObj = obj);
 			var root = new PPanel("ResearchQueuePanel") {
 				Direction = PanelDirection.Vertical, Alignment = TextAnchor.UpperCenter,
-				Spacing = 4, Margin = new RectOffset(6, 6, 6, 6), FlexSize = Vector2.one,
+				Margin = new RectOffset(2, 2, 2, 2), FlexSize = Vector2.one,
 				// Must stay dynamic: a locked layout is sized once at build time (with an
 				// empty list) and never re-laid out when the anchors resize it
 				BackColor = PUITuning.Colors.DialogDarkBackground, DynamicSize = true
-			}.AddChild(new PLabel("Title") {
-				Text = ResearchQueueStrings.PanelTitle, TextStyle = PUITuning.Fonts.
-				UILightStyle, TextAlignment = TextAnchor.MiddleCenter, FlexSize = Vector2.
-				right, Margin = new RectOffset(0, 0, 2, 4)
-			}).AddChild(new PScrollPane("Scroll") {
+			}.AddChild(new PScrollPane("Scroll") {
 				Child = rowsPanel, ScrollHorizontal = false, ScrollVertical = true,
 				AlwaysShowVertical = true, TrackSize = 8.0f, FlexSize = Vector2.one,
 				BackColor = PUITuning.Colors.DialogDarkBackground
 			});
 			var go = root.Build();
-			go.transform.SetParent(screen.transform, false);
-			var rt = go.rectTransform();
-			rt.anchorMin = new Vector2(1.0f, 0.0f);
-			rt.anchorMax = new Vector2(1.0f, 1.0f);
-			rt.pivot = new Vector2(1.0f, 0.5f);
-			rt.offsetMin = new Vector2(-WIDTH - RIGHT_GAP, BOTTOM_GAP);
-			rt.offsetMax = new Vector2(-RIGHT_GAP, -TOP_GAP);
+			var rootRT = go.rectTransform();
+			rootRT.SetParent(contentRT, false);
+			Stretch(rootRT);
 			go.AddComponent<DragSink>();
-			var panel = go.AddComponent<ResearchQueuePanel>();
+			panel = go.AddComponent<ResearchQueuePanel>();
 			panel.screen = screen;
+			panel.sideBar = sideBar;
 			panel.rowsParent = rowsObj;
+			panel.treeRoot = treeRoot;
+			panel.treeBar = treeBar;
+			panel.treeTab = treeTab;
+			panel.queueTab = queueTab;
+			panel.queueTabText = queueTab?.GetComponentInChildren<LocText>();
 			panel.Initialize();
-			// ResearchScreen.OnSpawn ends with Show(false), before this runs
-			go.SetActive(screen.IsScreenActive());
+			// ResearchScreen.OnSpawn ends with Show(false)
+			panel.OnScreenShown(sideBar.IsScreenActive());
 		}
 
+		private static void Stretch(RectTransform rt) {
+			rt.anchorMin = Vector2.zero;
+			rt.anchorMax = Vector2.one;
+			rt.pivot = new Vector2(0.5f, 0.5f);
+			rt.offsetMin = Vector2.zero;
+			rt.offsetMax = Vector2.zero;
+			rt.localScale = Vector3.one;
+		}
+
+#if DEBUG
 		/// <summary>
-		/// The Research screen that owns this panel.
+		/// Logs the parent chain of a sidebar object, with each level's components, size
+		/// and siblings, to work out the prefab's layout.
 		/// </summary>
+		private static void LogHierarchy(string label, GameObject obj, Transform stop) {
+			if (obj == null) {
+				PUtil.LogDebug("RQ layout: " + label + " is null");
+				return;
+			}
+			var text = new StringBuilder(512);
+			text.Append("RQ layout: ").Append(label);
+			for (var t = obj.transform; t != null; t = t.parent) {
+				var rt = t as RectTransform;
+				text.AppendLine().Append("  ").Append(t.name).Append(" #").Append(t.
+					GetSiblingIndex()).Append(t.gameObject.activeSelf ? "" : " (inactive)");
+				if (rt != null)
+					text.AppendFormat(" rect={0} amin={1} amax={2} pivot={3} pos={4} sd={5}",
+						rt.rect, rt.anchorMin, rt.anchorMax, rt.pivot, rt.anchoredPosition,
+						rt.sizeDelta);
+				text.Append(" [");
+				foreach (var c in t.GetComponents<Component>())
+					if (c != null && !(c is Transform)) {
+						text.Append(c.GetType().Name);
+						if (c is LayoutElement le)
+							text.AppendFormat("(min={0}x{1} pref={2}x{3} flex={4}x{5} ign={6})",
+								le.minWidth, le.minHeight, le.preferredWidth, le.
+								preferredHeight, le.flexibleWidth, le.flexibleHeight, le.
+								ignoreLayout);
+						else if (c is HorizontalOrVerticalLayoutGroup lg)
+							text.AppendFormat("(ctrl={0}/{1} exp={2}/{3} sp={4})", lg.
+								childControlWidth, lg.childControlHeight, lg.
+								childForceExpandWidth, lg.childForceExpandHeight, lg.spacing);
+						text.Append(' ');
+					}
+				text.Append(']');
+				if (t.parent != null && t.parent.childCount < 20) {
+					text.Append(" siblings:");
+					foreach (Transform s in t.parent)
+						text.Append(' ').Append(s.name);
+				}
+				if (t == stop)
+					break;
+			}
+			PUtil.LogDebug(text.ToString());
+		}
+#endif
+
 		private ResearchScreen screen;
+
+		private ResearchScreenSideBar sideBar;
+
+		/// <summary>
+		/// The category tree's scroll view, and its scroll bar if that lives outside it.
+		/// </summary>
+		private GameObject treeRoot, treeBar;
+
+		private GameObject treeTab, queueTab;
+
+		private LocText queueTabText;
+
+		/// <summary>
+		/// Whether the Research screen is showing.
+		/// </summary>
+		private bool screenShown;
 
 		/// <summary>
 		/// The container holding the rows.
@@ -127,6 +283,11 @@ namespace PeterHan.ResearchQueue {
 		/// The translucent copy of the dragged row that follows the cursor.
 		/// </summary>
 		private RectTransform ghost;
+
+		/// <summary>
+		/// The progress popup shown while a row is hovered.
+		/// </summary>
+		private ProgressPopup popup;
 
 		/// <summary>
 		/// The queue index of the row being dragged, or -1.
@@ -173,6 +334,7 @@ namespace PeterHan.ResearchQueue {
 			indicator.pivot = new Vector2(0.5f, 0.5f);
 			indicator.sizeDelta = new Vector2(0.0f, 3.0f);
 			indObj.SetActive(false);
+			popup = new ProgressPopup(screen != null ? screen.transform : transform.parent);
 			Refresh();
 		}
 
@@ -184,12 +346,59 @@ namespace PeterHan.ResearchQueue {
 			}
 			if (Game.Instance != null)
 				Game.Instance.gameObject.Unsubscribe(completeHandle);
+			popup?.Destroy();
 			if (Instance == this)
 				Instance = null;
 		}
 
 		/// <summary>
-		/// Whether the mouse is over the panel.
+		/// Called when the Research screen shows or hides. The screen hides with a canvas
+		/// group, which does not stop the queue list's own canvas from taking raycasts, so
+		/// the list is deactivated as well.
+		/// </summary>
+		internal void OnScreenShown(bool show) {
+			bool wasActive = gameObject.activeSelf;
+			screenShown = show;
+			if (!show)
+				popup?.Hide();
+			// Activating the list rebuilds it (OnEnable)
+			ApplyTab();
+			if (show && wasActive)
+				Refresh();
+		}
+
+		/// <summary>
+		/// Shows the queue (true) or the category tree (false).
+		/// </summary>
+		internal void SelectTab(bool queue) {
+			if (queueTabSelected != queue) {
+				queueTabSelected = queue;
+				popup?.Hide();
+			}
+			ApplyTab();
+		}
+
+		private void ApplyTab() {
+			bool queue = queueTabSelected;
+			gameObject.SetActive(queue && screenShown);
+			if (treeRoot != null)
+				treeRoot.SetActive(!queue);
+			if (treeBar != null)
+				treeBar.SetActive(!queue);
+			SetTabStyle(treeTab, !queue);
+			SetTabStyle(queueTab, queue);
+		}
+
+		private static void SetTabStyle(GameObject tab, bool selected) {
+			if (tab != null && tab.TryGetComponent(out KImage bg)) {
+				bg.colorStyleSetting = selected ? PUITuning.Colors.ButtonPinkStyle :
+					PUITuning.Colors.ButtonBlueStyle;
+				bg.ApplyColorStyleSetting();
+			}
+		}
+
+		/// <summary>
+		/// Whether the mouse is over the queue list.
 		/// </summary>
 		internal bool IsPointerOver() {
 			return isActiveAndEnabled && RectTransformUtility.RectangleContainsScreenPoint(
@@ -212,8 +421,7 @@ namespace PeterHan.ResearchQueue {
 		}
 
 		private void OnPointsChanged(object _) {
-			foreach (var row in rows)
-				row.UpdateText();
+			popup?.UpdateProgress();
 		}
 
 		/// <summary>
@@ -221,6 +429,20 @@ namespace PeterHan.ResearchQueue {
 		/// </summary>
 		internal void Refresh() {
 			dirty = false;
+			var queue = ResearchQueuePatches.GetQueue();
+			int n = queue?.Count ?? 0;
+			if (queueTabText != null)
+			{
+				// LocString.ToString() looks up its (unregistered) key and gives "MISSING.";
+				// the implicit string conversion gives the text itself
+				string tabName = ResearchQueueStrings.QueueTab;
+				queueTabText.SetText(n > 0 ? string.Format(ResearchQueueStrings.
+					QueueTabCount, tabName, n) : tabName);
+			}
+			// Rows are only built while the list is showing
+			if (!isActiveAndEnabled)
+				return;
+			popup?.Hide();
 			// Destroy is deferred to the end of the frame: deactivate first so the layout
 			// drops the old rows immediately
 			foreach (var row in rows)
@@ -234,8 +456,6 @@ namespace PeterHan.ResearchQueue {
 				Destroy(emptyLabel);
 				emptyLabel = null;
 			}
-			var queue = ResearchQueuePatches.GetQueue();
-			int n = queue?.Count ?? 0;
 			for (int i = 0; i < n; i++)
 				rows.Add(CreateRow(queue[i], i));
 			if (n == 0)
@@ -251,30 +471,67 @@ namespace PeterHan.ResearchQueue {
 			LayoutRebuilder.MarkLayoutForRebuild(rowsParent.rectTransform());
 		}
 
+		private void OnEnable() {
+			// Rows were skipped while the list was hidden
+			if (rowsParent != null)
+				Refresh();
+		}
+
 		private QueueRow CreateRow(TechInstance inst, int index) {
-			LocText nameText = null, numberText = null;
+			LocText numberText = null;
 			var tech = inst.tech;
-			var rowObj = new PPanel("Row_" + tech.Id) {
+			var top = new PPanel("Top") {
 				Direction = PanelDirection.Horizontal, Alignment = TextAnchor.MiddleLeft,
-				Spacing = 4, FlexSize = Vector2.right, Margin = new RectOffset(4, 2, 2, 2),
-				BackColor = ROW_COLOR
+				Spacing = 4, FlexSize = Vector2.right
 			}.AddChild(new PLabel("Number") {
 				TextStyle = PUITuning.Fonts.UILightStyle, TextAlignment = TextAnchor.
 				MiddleRight, Text = "00."
 			}.AddOnRealize(obj => numberText = obj.GetComponentInChildren<LocText>())).
 			AddChild(new PLabel("Name") {
 				TextStyle = PUITuning.Fonts.UILightStyle, TextAlignment = TextAnchor.
-				MiddleLeft, FlexSize = Vector2.right, Text = tech.Name,
-				ToolTip = ResearchQueueStrings.RowTooltip
-			}.AddOnRealize(obj => nameText = obj.GetComponentInChildren<LocText>())).
-			AddChild(new PButton("Remove") {
+				MiddleLeft, FlexSize = Vector2.right, Text = tech.Name
+			}).AddChild(new PButton("Remove") {
 				Text = "X", ToolTip = ResearchQueueStrings.RemoveTooltip,
 				OnClick = _ => ResearchQueuePatches.DequeueTech(tech)
-			}.SetKleiPinkStyle()).AddTo(rowsParent);
-			rowObj.SetMinUISize(new Vector2(0.0f, ROW_HEIGHT));
+			}.SetKleiPinkStyle());
+			var rowPanel = new PPanel("Row_" + tech.Id) {
+				Direction = PanelDirection.Vertical, Alignment = TextAnchor.UpperLeft,
+				Spacing = 2, FlexSize = Vector2.right, Margin = new RectOffset(4, 2, 2, 3),
+				BackColor = ROW_COLOR
+			}.AddChild(top);
+			// Unlocked items, in lines of a fixed number of icons
+			PPanel line = null;
+			int count = 0;
+			foreach (var item in tech.unlockedItems) {
+				if (item == null || !Game.IsCorrectDlcActiveForCurrentSave(item))
+					continue;
+				Sprite sprite;
+				try {
+					sprite = item.UISprite();
+				} catch (System.Exception) {
+					sprite = null;
+				}
+				if (sprite == null)
+					continue;
+				if (count % ICONS_PER_LINE == 0) {
+					line = new PPanel("Icons" + (count / ICONS_PER_LINE)) {
+						Direction = PanelDirection.Horizontal, Alignment = TextAnchor.
+						MiddleLeft, Spacing = 2, FlexSize = Vector2.right,
+						Margin = new RectOffset(18, 0, 0, 0)
+					};
+					rowPanel.AddChild(line);
+				}
+				line.AddChild(new PLabel("Icon_" + item.Id) {
+					Sprite = sprite, SpriteSize = new Vector2(ICON_SIZE, ICON_SIZE),
+					MaintainSpriteAspect = true, ToolTip = item.Name
+				});
+				count++;
+			}
+			var rowObj = rowPanel.AddTo(rowsParent);
+			rowObj.SetMinUISize(new Vector2(0.0f, ROW_MIN_HEIGHT));
 			PUIElements.SetAnchors(rowObj, PUIAnchoring.Stretch, PUIAnchoring.Stretch);
 			var row = rowObj.AddComponent<QueueRow>();
-			row.Init(this, inst, index, nameText, numberText);
+			row.Init(this, inst, index, numberText);
 			return row;
 		}
 
@@ -288,12 +545,23 @@ namespace PeterHan.ResearchQueue {
 				screen.ZoomToTech(tech.Id);
 		}
 
+		internal void ShowPopup(QueueRow row) {
+			if (!Dragging && row != null && row.Inst != null)
+				popup?.Show(row.Inst, row.transform as RectTransform, transform as
+					RectTransform);
+		}
+
+		internal void HidePopup(QueueRow row) {
+			popup?.Hide(row?.Inst);
+		}
+
 		internal void BeginDrag(QueueRow row, PointerEventData data) {
+			popup?.Hide();
 			try {
 				StartDrag(row, data);
 			} catch (System.Exception e) {
 				// Never leave the panel stuck mid-drag
-				PeterHan.PLib.Core.PUtil.LogException(e);
+				PUtil.LogException(e);
 				CancelDrag();
 			}
 		}
@@ -422,7 +690,7 @@ namespace PeterHan.ResearchQueue {
 		}
 
 		/// <summary>
-		/// Swallows drags that start on the panel background so they do not pan the tree.
+		/// Swallows drags that start on the list background so they do not pan the tree.
 		/// </summary>
 		private sealed class DragSink : MonoBehaviour, IBeginDragHandler, IDragHandler,
 				IEndDragHandler {
@@ -435,34 +703,191 @@ namespace PeterHan.ResearchQueue {
 	}
 
 	/// <summary>
-	/// One row of the queue panel. Handles drag and click for its tech.
+	/// A popup beside the queue list showing one tech's progress per research type. It
+	/// takes no raycasts, so it never steals the hover from the row under it.
+	/// </summary>
+	internal sealed class ProgressPopup {
+		private const float BAR_WIDTH = 140.0f, BAR_HEIGHT = 12.0f, GAP = 8.0f;
+
+		private static readonly Color BAR_BACK = new Color(0.12f, 0.12f, 0.16f, 1.0f);
+
+		private readonly Transform parent;
+
+		private GameObject root;
+
+		private TechInstance shown;
+
+		private readonly List<Bar> bars = new List<Bar>();
+
+		internal ProgressPopup(Transform parent) {
+			this.parent = parent;
+		}
+
+		internal void Destroy() {
+			if (root != null)
+				Object.Destroy(root);
+			root = null;
+			shown = null;
+			bars.Clear();
+		}
+
+		/// <summary>
+		/// Hides the popup, or only if it is showing the given tech.
+		/// </summary>
+		internal void Hide(TechInstance inst = null) {
+			if (inst == null || inst == shown)
+				Destroy();
+		}
+
+		internal void Show(TechInstance inst, RectTransform row, RectTransform list) {
+			if (inst == shown && root != null)
+				return;
+			Destroy();
+			var tech = inst.tech;
+			var types = Research.Instance?.researchTypes?.Types;
+			var panel = new PPanel("ResearchQueueProgress") {
+				Direction = PanelDirection.Vertical, Alignment = TextAnchor.UpperLeft,
+				Spacing = 4, Margin = new RectOffset(8, 8, 6, 6), DynamicSize = false,
+				BackColor = PUITuning.Colors.DialogDarkBackground
+			}.AddChild(new PLabel("Title") {
+				Text = tech.Name, TextStyle = PUITuning.Fonts.UILightStyle.DeriveStyle(
+				style: TMPro.FontStyles.Bold), TextAlignment = TextAnchor.MiddleLeft
+			});
+			if (types != null)
+				foreach (var type in types) {
+					if (!tech.costsByResearchTypeID.TryGetValue(type.id, out float cost) ||
+							cost <= 0.0f)
+						continue;
+					var bar = new Bar(type.id, cost);
+					bars.Add(bar);
+					panel.AddChild(new PPanel("Type_" + type.id) {
+						Direction = PanelDirection.Horizontal, Alignment = TextAnchor.
+						MiddleLeft, Spacing = 6
+					}.AddChild(new PLabel("Icon") {
+						Sprite = type.sprite, SpriteSize = new Vector2(20.0f, 20.0f),
+						MaintainSpriteAspect = true
+					}).AddChild(new PPanel("Bar") {
+						BackColor = BAR_BACK, Margin = new RectOffset(0, 0, 0, 0)
+					}.AddOnRealize(obj => bar.Realize(obj, type.color))).AddChild(new PLabel(
+							"Points") {
+						Text = "0000/0000", TextStyle = PUITuning.Fonts.UILightStyle,
+						TextAlignment = TextAnchor.MiddleLeft
+					}.AddOnRealize(obj => bar.label = obj.GetComponentInChildren<LocText>())));
+				}
+			panel.AddChild(new PLabel("Hint") {
+				Text = ResearchQueueStrings.RowHint, TextStyle = PUITuning.Fonts.UILightStyle.
+				DeriveStyle(size: 12), TextAlignment = TextAnchor.MiddleLeft
+			});
+			root = panel.Build();
+			// Above everything, and invisible to raycasts
+			var cg = root.AddOrGet<CanvasGroup>();
+			cg.blocksRaycasts = false;
+			cg.interactable = false;
+			foreach (var g in root.GetComponentsInChildren<Graphic>(true))
+				g.raycastTarget = false;
+			var rt = root.rectTransform();
+			rt.SetParent(parent, false);
+			rt.SetAsLastSibling();
+			var canvas = root.AddOrGet<Canvas>();
+			canvas.overrideSorting = true;
+			canvas.sortingOrder = 100;
+			rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+			rt.pivot = new Vector2(0.0f, 1.0f);
+			// Top left of the popup at the list's right edge, level with the row's top
+			var rowCorners = new Vector3[4];
+			var listCorners = new Vector3[4];
+			row.GetWorldCorners(rowCorners);
+			list.GetWorldCorners(listCorners);
+			rt.position = new Vector3(listCorners[2].x, rowCorners[1].y, rowCorners[1].z);
+			rt.anchoredPosition += new Vector2(GAP, 0.0f);
+			shown = inst;
+			UpdateProgress();
+		}
+
+		internal void UpdateProgress() {
+			if (root == null || shown == null)
+				return;
+			var tech = shown.tech;
+			bool complete = tech.IsComplete();
+			var points = shown.progressInventory?.PointsByTypeID;
+			foreach (var bar in bars) {
+				float have = 0.0f;
+				if (complete)
+					have = bar.cost;
+				else if (points != null)
+					points.TryGetValue(bar.typeID, out have);
+				bar.Set(have);
+			}
+		}
+
+		private sealed class Bar {
+			internal readonly string typeID;
+
+			internal readonly float cost;
+
+			internal LocText label;
+
+			private RectTransform fill;
+
+			internal Bar(string typeID, float cost) {
+				this.typeID = typeID;
+				this.cost = cost;
+			}
+
+			internal void Realize(GameObject obj, Color color) {
+				obj.SetMinUISize(new Vector2(BAR_WIDTH, BAR_HEIGHT));
+				var fillObj = new GameObject("Fill", typeof(RectTransform), typeof(Image),
+					typeof(LayoutElement));
+				fillObj.GetComponent<LayoutElement>().ignoreLayout = true;
+				fillObj.GetComponent<Image>().color = color;
+				fill = fillObj.rectTransform();
+				fill.SetParent(obj.transform, false);
+				fill.anchorMin = Vector2.zero;
+				fill.anchorMax = new Vector2(0.0f, 1.0f);
+				fill.pivot = new Vector2(0.0f, 0.5f);
+				fill.offsetMin = Vector2.zero;
+				fill.offsetMax = Vector2.zero;
+			}
+
+			internal void Set(float have) {
+				float frac = cost > 0.0f ? Mathf.Clamp01(have / cost) : 1.0f;
+				if (fill != null)
+					fill.anchorMax = new Vector2(frac, 1.0f);
+				if (label != null)
+					label.SetText(string.Format("{0:0}/{1:0}", have, cost));
+			}
+		}
+	}
+
+	/// <summary>
+	/// One row of the queue list. Handles drag, click and hover for its tech.
 	/// </summary>
 	internal sealed class QueueRow : MonoBehaviour, IBeginDragHandler, IDragHandler,
-			IEndDragHandler, IPointerClickHandler {
+			IEndDragHandler, IPointerClickHandler, IPointerEnterHandler, IPointerExitHandler {
 		internal int Index { get; private set; }
 
-		internal Tech Tech => inst?.tech;
+		internal Tech Tech => Inst?.tech;
 
-		private TechInstance inst;
+		internal TechInstance Inst { get; private set; }
 
 		private ResearchQueuePanel panel;
 
-		private LocText nameText, numberText;
+		private LocText numberText;
 
 		private Image background;
 
 		private CanvasGroup canvasGroup;
 
 		internal void Init(ResearchQueuePanel panel, TechInstance inst, int index,
-				LocText nameText, LocText numberText) {
+				LocText numberText) {
 			this.panel = panel;
-			this.inst = inst;
+			Inst = inst;
 			Index = index;
-			this.nameText = nameText;
 			this.numberText = numberText;
 			background = GetComponent<Image>();
 			canvasGroup = gameObject.AddOrGet<CanvasGroup>();
-			UpdateText();
+			if (numberText != null)
+				numberText.SetText((index + 1) + ".");
 		}
 
 		internal void SetColor(Color color) {
@@ -474,17 +899,8 @@ namespace PeterHan.ResearchQueue {
 			canvasGroup.alpha = dragging ? 0.35f : 1.0f;
 		}
 
-		internal void UpdateText() {
-			if (numberText != null)
-				numberText.SetText((Index + 1) + ".");
-			if (nameText != null && inst != null) {
-				float pct = inst.GetTotalPercentageComplete();
-				string name = inst.tech.Name;
-				if (pct > 0.0f && !float.IsNaN(pct))
-					name = string.Format(ResearchQueueStrings.ProgressFormat, name,
-						GameUtil.GetFormattedPercent(pct * 100.0f));
-				nameText.SetText(name);
-			}
+		private void OnDisable() {
+			panel?.HidePopup(this);
 		}
 
 		public void OnBeginDrag(PointerEventData eventData) {
@@ -503,6 +919,15 @@ namespace PeterHan.ResearchQueue {
 		public void OnPointerClick(PointerEventData eventData) {
 			if (eventData.button == PointerEventData.InputButton.Left && !eventData.dragging)
 				panel.ZoomTo(Tech);
+		}
+
+		public void OnPointerEnter(PointerEventData eventData) {
+			if (!eventData.dragging)
+				panel.ShowPopup(this);
+		}
+
+		public void OnPointerExit(PointerEventData eventData) {
+			panel.HidePopup(this);
 		}
 	}
 }

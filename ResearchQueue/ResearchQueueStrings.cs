@@ -30,19 +30,23 @@ namespace PeterHan.ResearchQueue {
 		public static LocString QueueTooltip = "Hold " + STRINGS.UI.PRE_KEYWORD + "{0}" +
 			STRINGS.UI.PST_KEYWORD + " and click to add to research queue";
 
-		// Queue panel
-		public static LocString PanelTitle = "Research Queue";
+		// Queue tab
+		public static LocString TreeTab = "Categories";
+
+		public static LocString TreeTabTooltip = "Browse research by category";
+
+		public static LocString QueueTab = "Queue";
+
+		public static LocString QueueTabCount = "{0} ({1})";
+
+		public static LocString QueueTabTooltip = "Show the research queue in order";
 
 		public static LocString EmptyQueue = "Nothing queued. Click a tech to research it, or hold " +
 			STRINGS.UI.PRE_KEYWORD + "Shift" + STRINGS.UI.PST_KEYWORD + " and click to queue it.";
 
-		public static LocString RowTooltip = "Drag to reorder. Prerequisites move with a tech " +
-			"dragged up, and dependents move with a tech dragged down.\n\nClick to show it in " +
-			"the tree.";
+		public static LocString RowHint = "Drag to reorder. Click to show it in the tree.";
 
 		public static LocString RemoveTooltip = "Remove from the queue, with everything that " +
 			"depends on it";
-
-		public static LocString ProgressFormat = "{0} ({1})";
 	}
 }

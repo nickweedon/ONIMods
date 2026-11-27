@@ -387,8 +387,7 @@ namespace PeterHan.ResearchQueue {
 			/// <summary>
 			/// Applied after OnSpawn runs.
 			/// </summary>
-			internal static void Postfix(ResearchScreen __instance) {
-				ResearchQueuePanel.Create(__instance);
+			internal static void Postfix() {
 				var inst = Research.Instance;
 				if (inst != null) {
 					// Force a refresh
@@ -402,19 +401,42 @@ namespace PeterHan.ResearchQueue {
 		}
 
 		/// <summary>
-		/// Applied to ResearchScreen to show and hide the queue panel with the screen. The
-		/// screen hides itself with a canvas group, which does not hide the panel's own
+		/// Applied to ResearchScreenSideBar to add the queue tab below the filter buttons.
+		/// </summary>
+		[HarmonyPatch(typeof(ResearchScreenSideBar), "OnSpawn")]
+		public static class ResearchScreenSideBar_OnSpawn_Patch {
+			internal static void Postfix(ResearchScreenSideBar __instance) {
+				try {
+					ResearchQueuePanel.Create(__instance);
+				} catch (Exception e) {
+					// A changed sidebar layout must not break the Research screen
+					PUtil.LogException(e);
+				}
+			}
+		}
+
+		/// <summary>
+		/// Applied to ResearchScreenSideBar to switch back to the category tree when a
+		/// search or a filter preset is applied, so its results are visible.
+		/// </summary>
+		[HarmonyPatch(typeof(ResearchScreenSideBar), "SetTextFilter")]
+		public static class ResearchScreenSideBar_SetTextFilter_Patch {
+			internal static void Postfix(string newValue) {
+				var panel = ResearchQueuePanel.Instance;
+				if (panel != null && !string.IsNullOrEmpty(newValue))
+					panel.SelectTab(false);
+			}
+		}
+
+		/// <summary>
+		/// Applied to ResearchScreen to show and hide the queue list with the screen. The
+		/// screen hides itself with a canvas group, which does not hide the list's own
 		/// raycasts.
 		/// </summary>
 		[HarmonyPatch(typeof(ResearchScreen), nameof(ResearchScreen.Show))]
 		public static class ResearchScreen_Show_Patch {
 			internal static void Postfix(bool show) {
-				var panel = ResearchQueuePanel.Instance;
-				if (panel != null) {
-					panel.gameObject.SetActive(show);
-					if (show)
-						panel.Refresh();
-				}
+				ResearchQueuePanel.Instance?.OnScreenShown(show);
 			}
 		}
 
