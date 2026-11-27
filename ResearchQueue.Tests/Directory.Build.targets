@@ -1,0 +1,4 @@
+<Project>
+  <!-- Stops the repo-root Directory.Build.props (game DLLs, PLib, ILRepack) applying here:
+       these tests exercise pure logic and must build and run without the game. -->
+</Project>
